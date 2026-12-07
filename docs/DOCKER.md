@@ -1,5 +1,23 @@
 # 🐳 Docker Commands — Expense Tracker API
 
+## Lightsail deployment with ECR
+
+The `deploy-ecr.yml` workflow builds an x86-64 image, pushes it to ECR with the commit SHA as its tag, and deploys that exact tag to a Lightsail instance. A push to `prod` starts it automatically; it can also be started manually. The `production` GitHub environment can require approval before deployment.
+
+Before enabling the workflow:
+
+1. Rotate exposed AWS, Cognito, OpenAI and SMTP credentials. Do not copy secrets into Git or Docker images. Supply the SMTP password through `SMTP_PASSWORD` if email is enabled.
+2. Create the private ECR repository in the selected region. GitHub repository secrets `AWS_ACCESS_KEY` and `AWS_SECRET_KEY` need ECR push permissions. Set repository variables `AWS_REGION` and `ECR_REPOSITORY` if different from `us-east-1` and `expense_tracker/api`.
+3. Set GitHub secrets `EC2_HOST`, `EC2_SSH_KEY`, and `LIGHTSAIL_HOST_FINGERPRINT` to the Lightsail address, private SSH key, and verified SHA256 server host-key fingerprint. Keep the SSH private key on GitHub and your computer, not on the Lightsail server. Restrict SSH access where possible.
+4. Install Docker Compose and the AWS CLI on Lightsail. Configure the `ec2-user` AWS CLI credentials separately with least-privilege ECR pull permissions, including `ecr:GetAuthorizationToken`, `ecr:BatchGetImage`, and `ecr:GetDownloadUrlForLayer`. ECR login tokens expire, so the workflow logs in on every deployment. These CLI credentials are separate from GitHub Actions credentials and the API's AWS credentials.
+5. Copy `docker-compose.production.yml` to `~/expense-tracker` on Lightsail and maintain a private `~/expense-tracker/.env` (mode 600). Set `DB_USER`, `DB_PASSWORD`, `AWS_REGION`, `AWS_ACCESS_KEY`, `AWS_SECRET_KEY`, `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID`, `FRONTEND_URL`, and, as needed, `COGNITO_CLIENT_SECRET`, `S3_EXPORT_BUCKET`, `OPENAI_API_KEY`, `EXPORT_MODE`, `EMAIL_ENABLED`, and `SMTP_PASSWORD`. Use the existing database password; changing `.env` does not change an initialized database. Use a DB password without connection-string delimiters such as semicolons. Quote values as needed for Compose dotenv syntax. Do not print or share the file.
+6. Restore and verify the database first. From the same `~/expense-tracker` directory, start the existing PostgreSQL and Redis containers and verify both are healthy. The deployment starts only the API and does not recreate or erase the database. Keep backups off the instance; never run `docker compose down -v` on production data.
+7. Place a properly configured HTTPS reverse proxy in front of the API, which is bound only to `127.0.0.1:8080`. Configure trusted forwarded headers in the app before using HTTPS redirection behind the proxy. The health endpoint only checks that the process responds, not that AWS services or the database work.
+
+The API applies EF migrations automatically on startup and starts background recurring-payment and notification processing. A deployment can therefore change restored data. Test and back up first; use one API instance until background-job coordination is verified. For Lambda exports, set `EXPORT_MODE=Production` only after EventBridge, SQS, Lambda, S3, and database access are configured; `Local` still uses S3.
+
+The workflow passes the image registry and SHA tag to Compose for deployment. On the server, commands using `docker-compose.production.yml` also require `ECR_REGISTRY` and `IMAGE_TAG` to be set explicitly; use the last successfully deployed SHA, not `latest`. For example, after setting these variables in the shell, `docker compose -f docker-compose.production.yml ps` shows service status. If the health check fails, the workflow reports failure but does not automatically roll back; diagnose the logs and consider database migrations before attempting a rollback.
+
 ## Quick Start
 
 ```powershell

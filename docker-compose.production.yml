@@ -1,0 +1,65 @@
+services:
+  api:
+    image: ${ECR_REGISTRY:?Set ECR_REGISTRY}/${ECR_REPOSITORY:-expense_tracker/api}:${IMAGE_TAG:?Set IMAGE_TAG to the deployed commit SHA}
+    container_name: expense-tracker-api
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__DefaultConnection: "Host=postgres;Port=5432;Database=ExpenseTracker;Username=${DB_USER:?Set DB_USER};Password=${DB_PASSWORD:?Set DB_PASSWORD}"
+      ConnectionStrings__Redis: "redis:6379,abortConnect=false,connectTimeout=10000,syncTimeout=10000,asyncTimeout=10000,connectRetry=3"
+      AWS__Region: ${AWS_REGION:?Set AWS_REGION}
+      AWS__AccessKey: ${AWS_ACCESS_KEY:?Set AWS_ACCESS_KEY}
+      AWS__SecretKey: ${AWS_SECRET_KEY:?Set AWS_SECRET_KEY}
+      AWS__Cognito__Region: ${AWS_REGION:?Set AWS_REGION}
+      AWS__Cognito__UserPoolId: ${COGNITO_USER_POOL_ID:?Set COGNITO_USER_POOL_ID}
+      AWS__Cognito__ClientId: ${COGNITO_CLIENT_ID:?Set COGNITO_CLIENT_ID}
+      AWS__Cognito__ClientSecret: ${COGNITO_CLIENT_SECRET:-}
+      AWS__EventBridge__EventBusName: ${EVENT_BUS_NAME:-default}
+      AWS__EventBridge__Source: expense-tracker.export
+      AWS__S3__ExportBucketName: ${S3_EXPORT_BUCKET:-}
+      CorsSettings__AllowedOrigins__0: ${FRONTEND_URL:?Set FRONTEND_URL}
+      CorsSettings__AllowedOrigins__1: ${FRONTEND_URL:?Set FRONTEND_URL}
+      CorsSettings__AllowedOrigins__2: ${FRONTEND_URL:?Set FRONTEND_URL}
+      OpenAI__ApiKey: ${OPENAI_API_KEY:-}
+      Export__Mode: ${EXPORT_MODE:-Local}
+      Email__Enabled: ${EMAIL_ENABLED:-false}
+      Email__Smtp__Password: ${SMTP_PASSWORD:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: expense-tracker-db
+    environment:
+      POSTGRES_DB: ExpenseTracker
+      POSTGRES_USER: ${DB_USER:?Set DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: expense-tracker-redis
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:

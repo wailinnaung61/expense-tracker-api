@@ -1,14 +1,24 @@
-name: Deploy to AWS ECR & EC2
+name: Deploy to AWS ECR and Lightsail
 
 on:
   push:
     branches:
       - prod
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lightsail-production
+  cancel-in-progress: false
 
 jobs:
   build:
-    name: Build & Push to ECR
+    name: Build and push to ECR
     runs-on: ubuntu-latest
+    outputs:
+      registry: ${{ steps.login-ecr.outputs.registry }}
 
     steps:
       - name: Checkout code
@@ -19,39 +29,64 @@ jobs:
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_KEY }}
-          aws-region: us-east-1
+          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
 
       - name: Login to Amazon ECR
         id: login-ecr
         uses: aws-actions/amazon-ecr-login@v2
 
-      - name: Build, Tag & Push to ECR
+      - name: Build and push image
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
-          ECR_REPOSITORY: expense_tracker/api
+          ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY || 'expense_tracker/api' }}
           IMAGE_TAG: ${{ github.sha }}
         run: |
-          docker build -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG .
-          docker tag $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG $ECR_REGISTRY/$ECR_REPOSITORY:latest
-          docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
-          docker push $ECR_REGISTRY/$ECR_REPOSITORY:latest
+          set -eu
+          docker build -t "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" .
+          docker push "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
 
   deploy:
-    name: Deploy to EC2
+    name: Deploy to Lightsail
     needs: build
     runs-on: ubuntu-latest
     environment: production
 
     steps:
-      - name: Deploy to EC2
+      - name: Require SSH host fingerprint
+        env:
+          HOST_FINGERPRINT: ${{ secrets.LIGHTSAIL_HOST_FINGERPRINT }}
+        run: test -n "$HOST_FINGERPRINT" || { echo "Missing LIGHTSAIL_HOST_FINGERPRINT" >&2; exit 1; }
+
+      - name: Pull and start API
         uses: appleboy/ssh-action@v1
+        env:
+          ECR_REGISTRY: ${{ needs.build.outputs.registry }}
+          ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY || 'expense_tracker/api' }}
+          IMAGE_TAG: ${{ github.sha }}
+          AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
         with:
           host: ${{ secrets.EC2_HOST }}
           username: ec2-user
           key: ${{ secrets.EC2_SSH_KEY }}
+          fingerprint: ${{ secrets.LIGHTSAIL_HOST_FINGERPRINT }}
+          envs: ECR_REGISTRY,ECR_REPOSITORY,IMAGE_TAG,AWS_REGION
           script: |
-            aws ecr get-login-password --region us-east-1 | docker login --username AWS --password-stdin 908027401522.dkr.ecr.us-east-1.amazonaws.com
-            cd ~/expensetracker
-            docker-compose pull api
-            docker-compose up -d api
-            docker image prune -f
+            set -eu
+            cd ~/expense-tracker
+            test -f .env
+            test -f docker-compose.production.yml
+            test -n "$ECR_REGISTRY"
+            test -n "$IMAGE_TAG"
+            aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$ECR_REGISTRY"
+            docker compose -f docker-compose.production.yml pull api
+            docker compose -f docker-compose.production.yml up -d --no-deps api
+            for attempt in $(seq 1 30); do
+              if curl --fail --silent http://127.0.0.1:8080/health > /dev/null; then
+                echo "API health check succeeded"
+                exit 0
+              fi
+              sleep 2
+            done
+            echo "API health check failed" >&2
+            docker compose -f docker-compose.production.yml logs --tail=100 api
+            exit 1
