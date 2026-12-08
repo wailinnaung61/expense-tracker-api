@@ -161,7 +161,24 @@ using (var scope = app.Services.CreateScope())
 // Configure the HTTP request pipeline.
 app.UseMiddleware<GlobalExceptionHandlerMiddleware>();
 
-if (app.Environment.IsDevelopment())
+var productionSwaggerEnabled = !app.Environment.IsDevelopment() &&
+    builder.Configuration.GetValue<bool>("Swagger:Enabled");
+
+if (productionSwaggerEnabled)
+{
+    app.Use(async (context, next) =>
+    {
+        if (context.Request.Path.StartsWithSegments("/swagger") && context.Connection.LocalPort != 8081)
+        {
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+
+        await next();
+    });
+}
+
+if (app.Environment.IsDevelopment() || productionSwaggerEnabled)
 {
     app.UseSwagger();
     app.UseSwaggerUI();

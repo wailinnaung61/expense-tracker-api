@@ -18,6 +18,12 @@ The API applies EF migrations automatically on startup and starts background rec
 
 The workflow passes the image registry and SHA tag to Compose for deployment. On the server, commands using `docker-compose.production.yml` also require `ECR_REGISTRY` and `IMAGE_TAG` to be set explicitly; use the last successfully deployed SHA, not `latest`. For example, after setting these variables in the shell, `docker compose -f docker-compose.production.yml ps` shows service status. If the health check fails, the workflow reports failure but does not automatically roll back; diagnose the logs and consider database migrations before attempting a rollback.
 
+### Temporary private Swagger access
+
+Deploy the updated API image and copy the updated production Compose file to the server first. Swagger is disabled by default. To enable it, set `SWAGGER_ENABLED=true` in the server's `.env` and recreate only the API with the currently deployed image tag, not `latest`. There is no automatic expiration: when finished, set `SWAGGER_ENABLED=false` and recreate the API again.
+
+Production Swagger is available only on container port 8081, published as `127.0.0.1:8083` on the host. Do not publicly expose that port or configure the reverse proxy to use it. It is not available on the public-facing API port 8080. Open an SSH tunnel from your computer: `ssh -i <private-key> -N -L 8083:127.0.0.1:8083 ec2-user@<lightsail-ip>`, then visit `http://localhost:8083/swagger`. Keep SSH restricted to trusted users. Swagger's Try it out operates on real production data; use care. Docker host access remains privileged, so restrict server users.
+
 ## Quick Start
 
 ```powershell

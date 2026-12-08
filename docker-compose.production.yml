@@ -4,8 +4,11 @@ services:
     container_name: expense-tracker-api
     ports:
       - "127.0.0.1:8080:8080"
+      - "127.0.0.1:8083:8081"
     environment:
       ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_URLS: "http://+:8080;http://+:8081"
+      Swagger__Enabled: ${SWAGGER_ENABLED:-false}
       ConnectionStrings__DefaultConnection: "Host=postgres;Port=5432;Database=ExpenseTracker;Username=${DB_USER:?Set DB_USER};Password=${DB_PASSWORD:?Set DB_PASSWORD}"
       ConnectionStrings__Redis: "redis:6379,abortConnect=false,connectTimeout=10000,syncTimeout=10000,asyncTimeout=10000,connectRetry=3"
       AWS__Region: ${AWS_REGION:?Set AWS_REGION}
